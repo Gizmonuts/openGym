@@ -1,11 +1,14 @@
 steps:
-  - name: gcr.io/cloud-builders/docker
+  - name: 'gcr.io/cloud-builders/docker'
+    env:
+      - 'DOCKER_BUILDKIT=1'
     args:
-      - build
-      - --file=api/Dockerfile
-      - --tag=${_IMAGE}
-      - .
+      - 'build'
+      - '-f'
+      - 'api/Dockerfile'
+      - '-t'
+      - 'us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/opengym:latest'
+      - '.'
 images:
-  - ${_IMAGE}
-substitutions:
-  _IMAGE: us-central1-docker.pkg.dev/$PROJECT_ID/opengym/app:cloud-run
+  - 'us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/opengym:latest'
+
