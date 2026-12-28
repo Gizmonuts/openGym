@@ -19,7 +19,7 @@
  *
  * Bounded: MAX_JOBS in all, MAX_PER_USER per profile, FAILED_MAX failures kept. `now` and `random`
  * are injectable so the tests can walk the clock. */
-import fs from 'node:fs';
+import fs from '../data-fs.js';
 import { atomicWrite } from '../durable.js';
 
 export const MAX_ATTEMPTS = 8;

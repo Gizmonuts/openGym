@@ -10,7 +10,7 @@
  *
  * A file the size of a few thousand items is read once and kept in memory; every write goes
  * through durable.js, so a host reset never leaves half a library. */
-import fs from 'node:fs';
+import fs from '../data-fs.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';

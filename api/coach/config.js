@@ -24,12 +24,13 @@
    with its allowlist. An API key is the other shape: metered, issued for exactly this kind of
    use, and shared by every profile on the instance under the daily caps. */
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import fs from '../data-fs.js';
 import path from 'node:path';
 import { HTTP_PROVIDERS, baseUrlFor } from './core/providers.js';
 import { on as chatgptPlanOn } from './chatgpt-plan.js';
 import { MAX_OUTPUT_TOKENS } from './core/adapters/http.js';
 import { unprivilegedIds } from './adapters/spawn.js';
+import { getSessionSecret } from '../session-secret.js';
 
 const DATA = process.env.DATA_DIR || '/data';
 const FILE = path.join(DATA, 'coach.json');
@@ -163,7 +164,7 @@ let keyCache = null;
 function key() {
   if (keyCache) return keyCache;
   // Read the secret lazily: server.js creates it at boot, and this module may be imported first.
-  const secret = fs.readFileSync(path.join(DATA, 'secret'), 'utf8').trim();
+  const secret = getSessionSecret(DATA);
   keyCache = Buffer.from(crypto.hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.alloc(0), Buffer.from('opengym-coach-v1'), 32));
   return keyCache;
 }

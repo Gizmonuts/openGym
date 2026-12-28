@@ -11,7 +11,7 @@
  * household's gym app does not need a job queue with a broker; it needs jobs that cannot pile
  * up, cannot run forever, and cannot lie about what happened when the container restarts.
  */
-import fs from 'node:fs';
+import fs from '../data-fs.js';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';

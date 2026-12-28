@@ -2,7 +2,7 @@
    No framework, JSON-file storage, signed session cookies.               */
 import http from 'node:http';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import fs, { closeDataFs, initializeDataFs, flushDataFs } from './data-fs.js';
 import path from 'node:path';
 import https from 'node:https';
 import zlib from 'node:zlib';
@@ -37,6 +37,7 @@ import {
 } from './watch-relay.js';
 import { startAdminSocket } from './admin-socket.js';
 import { installShutdown } from './shutdown.js';
+import { setSecurityHeaders } from './security-headers.js';
 import { createMediaStore, mediaLimits, mediaConfig, MediaError, HASH_RE } from './media.js';
 import { effectiveRoutineId } from './queue.js';
 import { stampPut, highestStamp } from './sync-stamps.js';
@@ -66,8 +67,10 @@ import { currentConsent } from './consent.js';
 import { oidcConfig } from './oidc/config.js';
 import { createProvider } from './oidc/provider.js';
 import { oidcRoutes } from './oidc/routes.js';
+import { getSessionSecret } from './session-secret.js';
+import { createStaticHandler } from './static.js';
 
-const PORT = +(process.env.PORT || 3000);
+const PORT = +(process.env.PORT || 8080);
 const DATA = process.env.DATA_DIR || '/data';
 const RP_ID = process.env.RP_ID || 'localhost';
 const ORIGIN = process.env.ORIGIN || 'http://localhost:8080';
@@ -146,6 +149,7 @@ const MAX_BODY = 5 * 1024 * 1024;
 // Secure cookies require HTTPS; over plain http://localhost the flag would drop the cookie
 const SECURE = /^https:/i.test(ORIGIN) ? ' Secure;' : '';
 
+await initializeDataFs({ dir: DATA });
 fs.mkdirSync(DATA, { recursive: true });
 /* The secrets are locked down file by file rather than by sealing the whole directory.
  *
@@ -163,9 +167,7 @@ const lock = f => { try { fs.chmodSync(path.join(DATA, f), 0o600); } catch { /* 
 coachConfig.ensureCredentialHome();
 
 /* ---------- secret + db ---------- */
-const secretFile = path.join(DATA, 'secret');
-if (!fs.existsSync(secretFile)) fs.writeFileSync(secretFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
-const SECRET = fs.readFileSync(secretFile, 'utf8').trim();
+const SECRET = getSessionSecret(DATA);
 // Integrations (integrations/, docs/INTEGRATIONS.md): off unless INTEGRATIONS names some. Their
 // connections live in DATA_DIR/integrations/, sealed with a key derived from SECRET.
 const integrations = createIntegrations({ dataDir: DATA, secret: SECRET, version: '1' });
@@ -296,8 +298,14 @@ const records = v => (Array.isArray(v) ? v.filter(record) : []);
 /* ---------- push notifications (Web Push / VAPID) ---------- */
 const vapidFile = path.join(DATA, 'vapid.json');
 let vapid;
-try { vapid = JSON.parse(fs.readFileSync(vapidFile, 'utf8')); }
-catch { vapid = webpush.generateVAPIDKeys(); fs.writeFileSync(vapidFile, JSON.stringify(vapid), { mode: 0o600 }); }
+const vapidPublicKey = process.env.VAPID_PUBLIC_KEY;
+const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY;
+if (!!vapidPublicKey !== !!vapidPrivateKey) throw new Error('VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be configured together');
+if (vapidPublicKey && vapidPrivateKey) vapid = { publicKey: vapidPublicKey, privateKey: vapidPrivateKey };
+else {
+  try { vapid = JSON.parse(fs.readFileSync(vapidFile, 'utf8')); }
+  catch { vapid = webpush.generateVAPIDKeys(); fs.writeFileSync(vapidFile, JSON.stringify(vapid), { mode: 0o600 }); }
+}
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || (SECURE ? ORIGIN : 'mailto:admin@localhost');
 webpush.setVapidDetails(VAPID_SUBJECT, vapid.publicKey, vapid.privateKey);
 
@@ -982,8 +990,22 @@ function watchLinkFor(req) {
 }
 
 /* ---------- helpers ---------- */
-function json(res, code, obj, extraHeaders) {
+async function flushForResponse(res) {
+  try { await flushDataFs(); }
+  catch (e) {
+    console.error('request data persistence failed:', e.message);
+    if (!res.headersSent) {
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '2' });
+      res.end(JSON.stringify({ error: 'could not persist data; retry the request' }));
+    }
+    else res.end();
+    return false;
+  }
+  return true;
+}
+async function json(res, code, obj, extraHeaders) {
   const body = JSON.stringify(obj);
+  if (!await flushForResponse(res)) return;
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders || {}) });
   res.end(body);
 }
@@ -2460,7 +2482,7 @@ function readForm(req) {
   });
 }
 const redirectTo = (res, location) => { res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' }); res.end(); };
-const oauthJson = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Pragma: 'no-cache' }); res.end(JSON.stringify(body)); };
+const oauthJson = (res, status, body) => json(res, status, body, { Pragma: 'no-cache' });
 const userById = uid => db.users.find(u => u.id === uid) || null;
 // A client metadata document (CIMD) comes from the public internet only: the integrations' outbound
 // rule, so a client_id pointing into the server's own network is never fetched.
@@ -2574,6 +2596,7 @@ function oauthRoutes() {
         for (const r of revokeTokens(db, row.userId, row.id)) logToken(row.userId, 'token.end', r);
         saveDb();
       }
+      if (!await flushForResponse(res)) return;
       res.writeHead(200, { 'Cache-Control': 'no-store' }); res.end();
     }
   };
@@ -3723,9 +3746,14 @@ function bodyDeadline(req) {
 
 // The Capacitor WebView origins of the Android and iOS app.
 const APP_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', 'http://localhost']);
+const serveStatic = createStaticHandler({
+  distDir: process.env.FRONTEND_DIST,
+  mediaDir: process.env.EXERCISE_MEDIA_DIR
+});
 
 const server = http.createServer(async (req, res) => {
   bodyDeadline(req);
+  setSecurityHeaders(res);
   // Same-origin (the deployed nginx-proxied web app) never triggers CORS, so this only matters
   // for the paired mobile app calling in from its own WebView origin. It carries no cookie
   // (auth is the Authorization header instead), so Allow-Credentials is deliberately never set —
@@ -3763,6 +3791,7 @@ const server = http.createServer(async (req, res) => {
   // keys on the path could be stepped around the same way. No client sends such a path.
   const sent = req.url.split('?')[0];
   if (sent.startsWith('/') && sent !== url.pathname) return json(res, 400, { error: 'bad request' });
+  if (await serveStatic(req, res, url.pathname)) return;
   let key = req.method + ' ' + (MCP_ON ? wellKnownPath(url.pathname) : url.pathname);
   // The one route with a parameter in its path. Mapped onto its template key here so the table
   // above stays a plain lookup, and so csrfOk and the catch-all see one name for every file.
@@ -3864,5 +3893,6 @@ installShutdown({
   closers: [
     () => saveDb(),
     () => adminSocket?.close(),
+    () => closeDataFs(),
   ],
 });

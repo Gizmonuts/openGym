@@ -161,6 +161,7 @@ To reach it from your phone with passkeys you need HTTPS on a domain; that's a t
 `.env`. The [self-hosting guide](docs/SELF_HOSTING.md) walks through Cloudflare Tunnel, Caddy,
 Traefik and nginx, and there are separate guides for
 [HTTPS on a LAN](docs/SELF_HOSTING_HTTPS.md), [a Mac with Tailscale](docs/SELF_HOSTING_MAC.md) and [Kubernetes](docs/SELF_HOSTING_KUBERNETES.md).
+For a single-container, scale-to-zero deployment with Firestore, see the [Cloud Run guide](docs/CLOUD_RUN.md).
 
 > [!NOTE]
 > Images are published from the same tag to `ghcr.io/duartesantos8/opengym-{api,web}`
@@ -179,6 +180,12 @@ Traefik and nginx, and there are separate guides for
 | `NGINX_PORT` | Port the web container listens on inside the container | `80` |
 | `BACKEND` | Name of the API service that `/api` is proxied to | `api` |
 | `PORT` | Port the API listens on; the web container proxies to the same value | `3000` |
+| `DATA_STORE` | Persistence backend: `local` or `firestore` | `local` |
+| `DATA_DIR` | Local data/cache directory; Cloud Run uses ephemeral working storage | `/data` |
+| `FIRESTORE_COLLECTION` | Firestore collection for persisted files | `opengym_data` |
+| `GOOGLE_CLOUD_PROJECT` | Google Cloud project for Firestore and ADC | *(SDK default)* |
+| `MEDIA_BUCKET` | Cloud Storage bucket for user-uploaded/shared media; unset uses local disk | *(unset)* |
+| `SESSION_SECRET` | Stable session-signing secret; use Secret Manager on Cloud Run | generated in data store |
 | `RP_NAME` | Name shown in the passkey prompt | `openGym` |
 | `SESSION_DAYS` | How long a sign-in lasts, in days | `90` |
 | `ADMIN_UIDS` | User ids that get the admin dashboard, comma-separated | *(none)* |
@@ -195,13 +202,15 @@ Traefik and nginx, and there are separate guides for
 | `INTEGRATIONS` | Server integrations to offer, comma-separated: `webhook` ([integrations](docs/INTEGRATIONS.md)) | *(none)* |
 | `INTEGRATIONS_ALLOW_LAN` | `1`: webhooks may reach your home network (Home Assistant), http included; never loopback | *(off)* |
 | `VAPID_SUBJECT` | Contact URL sent with push notifications | your `ORIGIN` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Optional stable Web Push keys; set both or neither | generated and persisted |
 | `API_TARGET` | API image to build: `default`, or `coach` with the Claude Agent SDK and Codex CLI | `default` |
 | `COACH_DISABLED` | `1` forces the AI coach off instance-wide | *(unset)* |
 | `COACH_EFFORT` | Effort level for the Claude (Anthropic) Coach provider: `low`, `medium`, `high`, `xhigh` or `max` | the model's default |
 
-Push-notification keys are generated on first run into `./data/vapid.json`. `DATA_DIR` is pinned to
-`/data` inside the container and mapped to `./data` on the host; change the volume, not the
-variable. The [self-hosting guide](docs/SELF_HOSTING.md) covers every option in detail.
+Push-notification keys are generated on first run into `./data/vapid.json` (or Firestore when
+`DATA_STORE=firestore`). `DATA_DIR` is pinned to `/data` inside the Compose container and mapped
+to `./data` on the host; change the volume, not the variable. The [self-hosting guide](docs/SELF_HOSTING.md)
+covers every option in detail.
 
 </details>
 

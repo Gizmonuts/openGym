@@ -14,7 +14,7 @@
  *     status: 'ok' | 'attention', failures, lastOk, lastError: { at, msg, code } | null,
  *     log: [{ at, ev, ok, status, ms, msg }]   // the newest LOG_MAX, newest last
  *   } */
-import fs from 'node:fs';
+import fs from '../data-fs.js';
 import path from 'node:path';
 import { atomicWrite } from '../durable.js';
 import { seal, open } from './crypto.js';

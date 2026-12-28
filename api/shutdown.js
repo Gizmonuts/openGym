@@ -26,11 +26,20 @@ export function installShutdown({ server, closers = [], graceMs = 5000, exit = c
     if (done) return;
     done = true;
     if (timer) clearTimeout(timer);
-    for (const close of closers) {
-      try { close(); } catch (e) { log.error('shutdown:', e?.message || e); }
+    let index = 0;
+    const closeNext = () => {
+      while (index < closers.length) {
+        let result;
+        try { result = closers[index++](); }
+        catch (e) { log.error('shutdown:', e?.message || e); continue; }
+        if (result && typeof result.then === 'function') {
+          return result.catch(e => log.error('shutdown:', e?.message || e)).then(closeNext);
+        }
+      }
+      log.log('gym-api stopped');
+      exit(0);
     }
-    log.log('gym-api stopped');
-    exit(0);
+    closeNext();
   };
   const cut = () => {
     try { server.closeAllConnections?.(); } catch { /* already closed */ }

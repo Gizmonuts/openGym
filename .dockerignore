@@ -1,6 +1,8 @@
 **/node_modules
 frontend/dist
 media
+!catalogue/media
+!catalogue/media/**
 data
 .env
 .git
